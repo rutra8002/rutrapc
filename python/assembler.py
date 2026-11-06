@@ -172,6 +172,21 @@ data = b""
 for word in words:
     data += bytes([word >> 8, word & 0xFF])
 
-out_file = asm_file.rsplit(".", 1)[0] + ".bin"
-open(out_file, "wb").write(data)
+import os
+
+base_file = asm_file.rsplit(".", 1)[0] + ".bin"
+out_file = base_file
+
+counter = 1
+
+while True:
+    try:
+        with open(out_file, "wb") as f:
+            f.write(data)
+        break
+    except OSError:
+        name, ext = os.path.splitext(base_file)
+        out_file = f"{name}_{counter}{ext}"
+        counter += 1
+
 print("Wrote", out_file, "(" + str(len(words)) + " words)")
