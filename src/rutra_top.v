@@ -164,6 +164,7 @@ module rutra_top (
         .command_ready (gpu_ready),
         .command_done  (gpu_done),
         .present_frame_pulse (gpu_present_pulse),
+        .video_vsync   (vsync),
         .video_x       (vid_x),
         .video_y       (vid_y),
         .video_pixel   (vid_pixel)

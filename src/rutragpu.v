@@ -10,6 +10,7 @@ module rutragpu (
 
     output reg present_frame_pulse,
 
+    input  wire       video_vsync,
     input  wire [7:0] video_x, 
     input  wire [7:0] video_y,
     output wire [7:0] video_pixel
@@ -20,14 +21,17 @@ module rutragpu (
     localparam [3:0] COMMAND_CLEAR   = 4'd3;
     localparam [3:0] COMMAND_PRESENT = 4'd4;
 
-    localparam STATE_WAIT_FOR_COMMAND     = 1'b0;
-    localparam STATE_CLEARING_FRAMEBUFFER = 1'b1;
+    localparam [1:0] STATE_WAIT_FOR_COMMAND     = 2'd0;
+    localparam [1:0] STATE_CLEARING_FRAMEBUFFER = 2'd1;
+    localparam [1:0] STATE_WAITING_FOR_VSYNC    = 2'd2;
 
     localparam FRAMEBUFFER_WIDTH    = 160;
     localparam FRAMEBUFFER_HEIGHT    = 120;
     localparam FRAMEBUFFER_PIXEL_COUNT = 19200;
 
-    reg        gpu_state;
+    reg [1:0]  gpu_state;
+    reg        front_buffer;
+    reg        clear_both_buffers;
     reg [15:0] cursor_x;
     reg [15:0] cursor_y;
     reg [14:0] clear_address;
@@ -43,10 +47,19 @@ module rutragpu (
     wire        framebuffer_write_enable   = (gpu_state == STATE_CLEARING_FRAMEBUFFER) || plot_pixel_now;
     wire [14:0] framebuffer_write_address = (gpu_state == STATE_CLEARING_FRAMEBUFFER) ? clear_address : cursor_pixel_address;
     wire [7:0]  framebuffer_write_data = (gpu_state == STATE_CLEARING_FRAMEBUFFER) ? clear_color : argument[7:0];   // 8-bit color for now
+    // Clear both banks at startup
+    wire        framebuffer_write_buffer0 = framebuffer_write_enable && (clear_both_buffers || front_buffer);
+    wire        framebuffer_write_buffer1 = framebuffer_write_enable && (clear_both_buffers || !front_buffer);
+    wire [7:0]  video_pixel_buffer0;
+    wire [7:0]  video_pixel_buffer1;
+
+    assign video_pixel = front_buffer ? video_pixel_buffer1 : video_pixel_buffer0;
 
     always @(posedge clk or posedge reset) begin
         if (reset) begin
             gpu_state         <= STATE_CLEARING_FRAMEBUFFER; 
+            front_buffer      <= 1'b0;
+            clear_both_buffers <= 1'b1;
             cursor_x      <= 16'd0;
             cursor_y      <= 16'd0;
             clear_address    <= 15'd0;
@@ -62,6 +75,7 @@ module rutragpu (
                     if (clear_address == FRAMEBUFFER_PIXEL_COUNT - 1) begin
                         clear_address <= 15'd0;
                         gpu_state      <= STATE_WAIT_FOR_COMMAND;
+                        clear_both_buffers <= 1'b0;
                         command_done       <= 1'b1;
                     end else begin
                         clear_address <= clear_address + 15'd1;
@@ -84,23 +98,32 @@ module rutragpu (
                             COMMAND_CLEAR: begin
                                 clear_color <= argument[7:0];
                                 clear_address <= 15'd0;
+                                clear_both_buffers <= 1'b0;
                                 gpu_state      <= STATE_CLEARING_FRAMEBUFFER; 
                             end
                             COMMAND_PRESENT: begin
-                                present_frame_pulse <= 1'b1;
-                                command_done          <= 1'b1;
+                                // Keep the current frame visible until the back buffer is ready.
+                                gpu_state <= STATE_WAITING_FOR_VSYNC;
                             end
                             default: command_done <= 1'b1;
                         endcase
+                    end
+                end
+                STATE_WAITING_FOR_VSYNC: begin
+                    if (!video_vsync) begin
+                        front_buffer <= ~front_buffer;
+                        present_frame_pulse <= 1'b1;
+                        command_done <= 1'b1;
+                        gpu_state <= STATE_WAIT_FOR_COMMAND;
                     end
                 end
             endcase
         end
     end
 
-    Gowin_SDPB u_framebuffer (
+    Gowin_SDPB u_framebuffer0 (
         .clka   (clk),
-        .cea    (framebuffer_write_enable),
+        .cea    (framebuffer_write_buffer0),
         .reseta (reset),
         .ada    (framebuffer_write_address),
         .din    (framebuffer_write_data),
@@ -110,7 +133,22 @@ module rutragpu (
         .resetb (reset),
         .oce    (1'b1),
         .adb    (video_pixel_address),
-        .dout   (video_pixel)
+        .dout   (video_pixel_buffer0)
+    );
+
+    Gowin_SDPB u_framebuffer1 (
+        .clka   (clk),
+        .cea    (framebuffer_write_buffer1),
+        .reseta (reset),
+        .ada    (framebuffer_write_address),
+        .din    (framebuffer_write_data),
+
+        .clkb   (clk),
+        .ceb    (1'b1),
+        .resetb (reset),
+        .oce    (1'b1),
+        .adb    (video_pixel_address),
+        .dout   (video_pixel_buffer1)
     );
 
 endmodule
