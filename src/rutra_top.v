@@ -1,4 +1,6 @@
 module rutra_top (
+    output wire led_out,       // External LED on GPIO
+
     input  wire clk,          // 27MHz onboard clock (pin 52)
     input  wire rst_n_btn,    // onboard button S1, active-low (pin 4)
     output wire uart_tx,      // UART to PC via onboard USB bridge (pin 17)
@@ -210,4 +212,6 @@ module rutra_top (
         .O_tmds_data_n(tmds_d_n)
     );
 
+
+    assign led_out = 1'b1;
 endmodule
